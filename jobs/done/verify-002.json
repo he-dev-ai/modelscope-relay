@@ -1,0 +1,9 @@
+{
+  "id": "verify-002",
+  "cmd": "echo relay-ok && hostname && date && df -h /mnt/workspace | tail -1",
+  "timeout": 120,
+  "state": "done",
+  "started_at": "2026-12-06T17:10:11.885297",
+  "exit_code": 0,
+  "finished_at": "2026-12-06T17:10:16.694965"
+}

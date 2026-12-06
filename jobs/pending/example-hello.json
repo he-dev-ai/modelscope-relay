@@ -1,1 +1,0 @@
-{"id": "example-hello", "cmd": "echo hello from modelscope && nproc && free -h && python3 --version", "timeout": 120}
