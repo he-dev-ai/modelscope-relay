@@ -188,7 +188,11 @@ def main():
                 job = pick_job()
                 if job:
                     execute_job(job)
-                # 没任务就安静等待下一轮
+                else:
+                    # 没新任务时也尝试把本地积压的提交推上去：
+                    # 网络抖动导致 push 失败的结果靠这个机制自动补推，
+                    # 不必等下一个任务来触发。
+                    sync_push("relay: flush")
             else:
                 log("仓库同步失败，下一轮重试")
         except Exception as e:
