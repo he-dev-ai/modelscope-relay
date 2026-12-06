@@ -1,0 +1,1 @@
+{"id": "verify-003", "cmd": "echo final-check-ok && uptime && ls /mnt/workspace", "timeout": 120}
