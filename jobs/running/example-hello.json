@@ -1,7 +1,0 @@
-{
-  "id": "example-hello",
-  "cmd": "echo hello from modelscope && nproc && free -h && python3 --version",
-  "timeout": 120,
-  "state": "running",
-  "started_at": "2026-12-06T16:59:48.425331"
-}
