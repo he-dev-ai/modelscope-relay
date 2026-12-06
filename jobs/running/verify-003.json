@@ -1,0 +1,7 @@
+{
+  "id": "verify-003",
+  "cmd": "echo final-check-ok && uptime && ls /mnt/workspace",
+  "timeout": 120,
+  "state": "running",
+  "started_at": "2026-12-06T17:33:04.338479"
+}
