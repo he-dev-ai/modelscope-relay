@@ -73,6 +73,10 @@ def run_git(args, cwd=None, check=True):
 def ensure_repo():
     """clone 仓库到 ./relay-work；已存在则 pull。失败返回 False 下轮重试。"""
     if os.path.isdir(os.path.join(WORK_DIR, ".git")):
+        # clone 时代的 origin 里嵌着当时的令牌；令牌一换/一撤销 pull 就失效。
+        # 每轮先把 origin 刷新为当前令牌的地址（不打印该地址）。
+        run_git(["remote", "set-url", "origin", auth_url()], cwd=WORK_DIR,
+                check=False)
         return run_git(["pull", "--rebase"], cwd=WORK_DIR, check=False)
     if os.path.exists(WORK_DIR):
         shutil.rmtree(WORK_DIR)
