@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+魔搭免费 CPU 实例上的接力 runner。
+
+常驻轮询一个 Git 仓库的 jobs/pending/ 目录，发现任务文件后执行，
+把日志和退出码写回仓库并 push，Muse 再从仓库取结果。
+
+环境变量：
+  RELAY_REPO   仓库地址，如 https://github.com/he-dev-ai/ai-workspace.git
+  RELAY_TOKEN  GitHub PAT（只用于拼 clone/push 的 https 地址，禁止打印到日志）
+
+仅依赖 Python 3 标准库 + git 命令行。
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from datetime import datetime
+
+POLL_INTERVAL = 60          # 轮询间隔（秒）
+WORK_DIR = "./relay-work"   # 本地克隆目录
+
+
+def log(msg):
+    """带时间戳打印日志到 stdout。"""
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    print(f"[{ts}] {msg}", flush=True)
+
+
+def auth_url():
+    """把令牌拼进仓库 https 地址；只在内存中使用，绝不打印。"""
+    repo = os.environ.get("RELAY_REPO", "")
+    token = os.environ.get("RELAY_TOKEN", "")
+    if not repo or not token:
+        return repo
+    # https://github.com/user/repo.git -> https://<token>@github.com/user/repo.git
+    if repo.startswith("https://") and "@" not in repo:
+        return repo.replace("https://", f"https://{token}@", 1)
+    return repo
+
+
+def run_git(args, cwd=None, check=True):
+    """执行 git 命令；失败时记录日志并返回 False，不抛异常崩溃。"""
+    try:
+        r = subprocess.run(
+            ["git"] + args, cwd=cwd,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, timeout=300,
+        )
+    except Exception as e:  # git 不存在、超时等
+        log(f"git {' '.join(args[:2])} 执行异常: {e}")
+        return False
+    if r.returncode != 0:
+        # 注意：输出里可能含带令牌的 URL，只截取末尾几行且不回显完整命令
+        tail = "\n".join((r.stdout or "").strip().splitlines()[-3:])
+        log(f"git 操作失败（{' '.join(args[:2])}）: {tail}")
+        if check:
+            return False
+    return True
+
+
+def ensure_repo():
+    """clone 仓库到 ./relay-work；已存在则 pull。失败返回 False 下轮重试。"""
+    if os.path.isdir(os.path.join(WORK_DIR, ".git")):
+        return run_git(["pull", "--rebase"], cwd=WORK_DIR, check=False)
+    if os.path.exists(WORK_DIR):
+        shutil.rmtree(WORK_DIR)
+    log("正在克隆仓库到 ./relay-work ...")
+    return run_git(["clone", auth_url(), WORK_DIR])
+
+
+def sync_push(message):
+    """提交全部变更并 push；push 前先 pull --rebase。失败只记录日志。"""
+    run_git(["add", "-A"], cwd=WORK_DIR)
+    # 没有变更时 commit 会失败，忽略即可
+    run_git(["commit", "-m", message], cwd=WORK_DIR, check=False)
+    if not run_git(["pull", "--rebase"], cwd=WORK_DIR, check=False):
+        log("pull --rebase 失败，本轮跳过 push，下一轮重试")
+        return False
+    return run_git(["push", auth_url(), "HEAD"], cwd=WORK_DIR, check=False)
+
+
+def pick_job():
+    """按文件名顺序取 jobs/pending/ 下第一个 *.json 任务。"""
+    pending = os.path.join(WORK_DIR, "jobs", "pending")
+    if not os.path.isdir(pending):
+        return None
+    names = sorted(f for f in os.listdir(pending) if f.endswith(".json"))
+    if not names:
+        return None
+    path = os.path.join(pending, names[0])
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            job = json.load(f)
+    except Exception as e:
+        log(f"任务文件解析失败 {names[0]}: {e}")
+        return None
+    job["_file"] = names[0]
+    return job
+
+
+def execute_job(job):
+    """执行一个任务：标记 running -> 跑 cmd -> 写结果 -> 移到 done -> push。"""
+    jid = str(job.get("id") or os.path.splitext(job["_file"])[0])
+    cmd = job.get("cmd", "")
+    timeout = int(job.get("timeout") or 1800)
+
+    pending_path = os.path.join(WORK_DIR, "jobs", "pending", job["_file"])
+    running_dir = os.path.join(WORK_DIR, "jobs", "running")
+    done_dir = os.path.join(WORK_DIR, "jobs", "done")
+    results_dir = os.path.join(WORK_DIR, "results")
+    for d in (running_dir, done_dir, results_dir):
+        os.makedirs(d, exist_ok=True)
+
+    # 1) 状态写入 jobs/running/<id>.json 并 commit+push
+    running_path = os.path.join(running_dir, f"{jid}.json")
+    status = {"id": jid, "cmd": cmd, "timeout": timeout,
+              "state": "running", "started_at": datetime.now().isoformat()}
+    with open(running_path, "w", encoding="utf-8") as f:
+        json.dump(status, f, ensure_ascii=False, indent=2)
+    if os.path.exists(pending_path):
+        os.remove(pending_path)
+    log(f"开始执行任务 {jid}: {cmd[:80]}")
+    sync_push(f"relay: start job {jid}")
+
+    # 2) 用 bash -c 执行 cmd，工作目录为仓库根，输出写入 results/<id>.log
+    log_path = os.path.join(results_dir, f"{jid}.log")
+    exit_path = os.path.join(results_dir, f"{jid}.exit")
+    try:
+        with open(log_path, "w", encoding="utf-8") as lf:
+            r = subprocess.run(
+                ["bash", "-c", cmd], cwd=WORK_DIR,
+                stdout=lf, stderr=subprocess.STDOUT,
+                text=True, timeout=timeout,
+            )
+        exit_code = r.returncode
+    except subprocess.TimeoutExpired:
+        exit_code = 124
+        with open(log_path, "a", encoding="utf-8") as lf:
+            lf.write(f"\n[runner] 任务超时（{timeout}s），已终止\n")
+    except Exception as e:
+        exit_code = 1
+        with open(log_path, "a", encoding="utf-8") as lf:
+            lf.write(f"\n[runner] 执行异常: {e}\n")
+    with open(exit_path, "w", encoding="utf-8") as f:
+        f.write(str(exit_code))
+    log(f"任务 {jid} 执行完毕，退出码 {exit_code}")
+
+    # 3) 任务文件移到 jobs/done/，commit+push 全部变更
+    done_path = os.path.join(done_dir, f"{jid}.json")
+    status.update({"state": "done", "exit_code": exit_code,
+                   "finished_at": datetime.now().isoformat()})
+    with open(done_path, "w", encoding="utf-8") as f:
+        json.dump(status, f, ensure_ascii=False, indent=2)
+    if os.path.exists(running_path):
+        os.remove(running_path)
+    sync_push(f"relay: finish job {jid} (exit {exit_code})")
+
+
+def main():
+    if not os.environ.get("RELAY_REPO") or not os.environ.get("RELAY_TOKEN"):
+        log("错误：请先 export RELAY_REPO 和 RELAY_TOKEN 再启动 runner")
+        sys.exit(1)
+    # 设置提交身份（仓库历史里能看到是 runner 提交的）
+    subprocess.run(["git", "config", "--global", "user.name", "modelscope-relay"],
+                   check=False)
+    subprocess.run(["git", "config", "--global", "user.email", "relay@localhost"],
+                   check=False)
+    log("runner 启动，开始轮询任务 ...")
+    while True:
+        try:
+            if ensure_repo():
+                job = pick_job()
+                if job:
+                    execute_job(job)
+                # 没任务就安静等待下一轮
+            else:
+                log("仓库同步失败，下一轮重试")
+        except Exception as e:
+            # 任何未预料的错误都不让 runner 崩溃退出
+            log(f"本轮异常（已忽略，下轮重试）: {e}")
+        time.sleep(POLL_INTERVAL)
+
+
+if __name__ == "__main__":
+    main()
