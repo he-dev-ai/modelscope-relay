@@ -1,0 +1,1 @@
+{"id": "verify-002", "cmd": "echo relay-ok && hostname && date && df -h /mnt/workspace | tail -1", "timeout": 120}
