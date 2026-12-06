@@ -37,9 +37,11 @@ def auth_url():
     token = os.environ.get("RELAY_TOKEN", "")
     if not repo or not token:
         return repo
-    # https://github.com/user/repo.git -> https://<token>@github.com/user/repo.git
+    # https://github.com/user/repo.git -> https://x-access-token:<token>@github.com/user/repo.git
+    # 注意：fine-grained PAT 必须用 x-access-token 作用户名、令牌作密码；
+    # 只把令牌放进用户名位置会让 git 弹密码提示并挂死。
     if repo.startswith("https://") and "@" not in repo:
-        return repo.replace("https://", f"https://{token}@", 1)
+        return repo.replace("https://", f"https://x-access-token:{token}@", 1)
     return repo
 
 
@@ -48,6 +50,7 @@ def run_git(args, cwd=None, check=True):
     try:
         r = subprocess.run(
             ["git"] + args, cwd=cwd,
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, timeout=300,
         )
