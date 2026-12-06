@@ -58,8 +58,12 @@ def run_git(args, cwd=None, check=True):
         log(f"git {' '.join(args[:2])} 执行异常: {e}")
         return False
     if r.returncode != 0:
-        # 注意：输出里可能含带令牌的 URL，只截取末尾几行且不回显完整命令
-        tail = "\n".join((r.stdout or "").strip().splitlines()[-3:])
+        # git 报错会回显带令牌的 URL，必须先把令牌从输出里抹掉再写日志
+        raw = r.stdout or ""
+        token = os.environ.get("RELAY_TOKEN", "")
+        if token:
+            raw = raw.replace(token, "***")
+        tail = "\n".join(raw.strip().splitlines()[-3:])
         log(f"git 操作失败（{' '.join(args[:2])}）: {tail}")
         if check:
             return False
