@@ -92,7 +92,9 @@ def sync_push(message):
     if not run_git(["pull", "--rebase"], cwd=WORK_DIR, check=False):
         log("pull --rebase 失败，本轮跳过 push，下一轮重试")
         return False
-    return run_git(["push", auth_url(), "HEAD"], cwd=WORK_DIR, check=False)
+    # 显式推到 main：实例 git 默认分支名可能是 master，
+    # 只写 HEAD 会把结果推到 master 分支去（已踩过一次坑）。
+    return run_git(["push", auth_url(), "HEAD:main"], cwd=WORK_DIR, check=False)
 
 
 def pick_job():
