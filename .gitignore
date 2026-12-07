@@ -1,0 +1,6 @@
+.relay_token
+relay-work/
+runner.log
+autostart.log
+*.pid
+__pycache__/

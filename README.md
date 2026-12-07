@@ -24,21 +24,25 @@ Muse ◀──pull 取结果────────┘
 
 在 GitHub 网页端建一个 **fine-grained PAT**：
 
-- 仓库范围：只选这一个共用仓库（如 `he-dev-ai/ai-workspace`）
+- 仓库范围：只选这一个共用仓库（`he-dev-ai/modelscope-relay`）
 - 权限：只给 **Contents: Read and write**，其他一概不给
 - 有效期按需选（如 90 天），到期重新建一个即可
 
-### 第 2 步：启动魔搭实例，粘贴部署命令
+### 第 2 步：启动魔搭实例，部署
 
-启动魔搭免费 CPU 实例，进入终端，把本工具包的 `runner.py` 和 `install.sh` 放到实例上（或直接在实例里 `git clone` 你的工具包仓库），然后执行：
+启动魔搭免费 CPU 实例，进入终端。部署目录固定在 NAS 持久盘 `/mnt/workspace/modelscope-relay`（实例重启不丢）。首次部署：把 PAT 写进令牌文件（只此一次，之后重启不用再输），再拉代码、装自启、启动：
 
 ```bash
-export RELAY_REPO=https://github.com/he-dev-ai/ai-workspace.git
-export RELAY_TOKEN=<第 1 步建的 PAT>
-bash install.sh
+mkdir -p /mnt/workspace/modelscope-relay && cd /mnt/workspace/modelscope-relay
+printf '%s' '<第 1 步建的 PAT>' > .relay_token && chmod 600 .relay_token
+bash update.sh 2>/dev/null || { T=$(cat .relay_token) && git clone -q https://x-access-token:$T@github.com/he-dev-ai/modelscope-relay.git .upd && cp .upd/runner.py .upd/start.sh .upd/update.sh .upd/install-autostart.sh .upd/install.sh .upd/README.md . && rm -rf .upd && unset T; }
+bash install-autostart.sh
+bash start.sh
 ```
 
-`install.sh` 会检查 git / python3 / ffmpeg，把 runner 拷到 `~/modelscope-relay/` 并用 nohup 后台启动。
+- 令牌只存实例本地的 `.relay_token` 文件（权限 600，在克隆目录之外，永远不会被提交到仓库）；runner 每轮从文件重读，轮换令牌改文件即可、不用重启。
+- `install-autostart.sh` 尽力装两个自启钩子：cron `@reboot` 和 `~/.bashrc` 守卫（开终端自动拉起）。平台启动流程是否触发未经官方确认，第一次重启后看 `runner.log` 验证。
+- 以后更新工具包：在部署目录执行 `bash update.sh`。
 
 ### 第 3 步：验证
 
@@ -67,16 +71,19 @@ bash install.sh
 ## 安全说明
 
 - **PAT 只授权这一个仓库的 Contents 读写**，泄漏了损失也只限于这个仓库，且随时可在 GitHub 上撤销重建。
-- **不要把令牌发到任何聊天里**（包括发给 Muse）。令牌只直接粘贴到魔搭实例的终端里，用 `export RELAY_TOKEN=...` 设置。
+- **不要把令牌发到任何聊天里**（包括发给 Muse）。令牌只粘贴到魔搭实例本地的 `.relay_token` 文件（权限 600），该文件在克隆目录之外、且已被 `.gitignore` 排除，永远不会进仓库。
 - runner 拼 clone/push 地址时在内存里使用令牌，**不会把令牌打印到日志**；runner 的日志可以放心贴出来排障。
 - 共用仓库保持私有，不要公开。
 
 ## 停机恢复说明
 
-魔搭实例每连续运行约 10 小时会自动停止，这是正常的。恢复很简单：
+魔搭实例每连续运行约 10 小时会自动停止，这是正常的。恢复分两层：
 
-1. 重新启动实例；
-2. 重新 `export RELAY_REPO=...` 和 `export RELAY_TOKEN=...`（环境变量不随实例保留）；
-3. 重新运行启动命令：`bash install.sh`（或 `cd ~/modelscope-relay && nohup python3 runner.py > runner.log 2>&1 &`）。
+1. **开机**：只能由账号本人在魔搭 Notebook 页面点「启动」（登录要短信验证码，Muse 无法代劳）。Muse 侧有看门狗监测：仓库里有任务在等、且心跳（`status/heartbeat.json`，runner 每 10 分钟写一次）过期超过 25 分钟时，会提醒用户去开机。
+2. **runner 拉起**：令牌已存本地文件，不用再输。装好的自启钩子若生效，runner 会自己起来；没生效时打开终端（bashrc 守卫会顺带拉起），或手动执行一条：
 
-runner 会重新 clone/pull 仓库接着轮询。**已完成的任务在 `jobs/done/` 里，不会被重复执行**；停机时正在跑的任务会重新出现在 `jobs/pending/` 之外的情况不存在——若停机恰好发生在执行中，该任务停留在 `jobs/running/`，需要人工确认后把它改名放回 `jobs/pending/` 才会重跑。
+```bash
+bash /mnt/workspace/modelscope-relay/start.sh
+```
+
+runner 会重新 clone/pull 仓库接着轮询。**已完成的任务在 `jobs/done/` 里，不会被重复执行**；若停机恰好发生在执行中，该任务停留在 `jobs/running/`，需要人工确认后把它改名放回 `jobs/pending/` 才会重跑。

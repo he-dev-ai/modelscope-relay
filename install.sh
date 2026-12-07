@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # 魔搭实例上一键部署接力 runner：在本文件所在目录执行 bash install.sh
+# 前提：本目录的 .relay_token 文件里已写入 GitHub PAT（一行，权限 600）。
 set -e
+cd "$(dirname "$0")"
 
 echo "== 检查依赖 =="
 command -v git >/dev/null 2>&1 || { echo "缺少 git，请先安装"; exit 1; }
@@ -13,24 +15,18 @@ else
   echo "提示：未找到 ffmpeg（视频类任务需要它，可用 apt/pip 自行安装）"
 fi
 
-echo "== 安装 runner =="
-mkdir -p ~/modelscope-relay
-cp "$(dirname "$0")/runner.py" ~/modelscope-relay/runner.py
-echo "runner.py 已拷到 ~/modelscope-relay/"
-
-echo "== 配置环境变量 =="
-echo "请先设置仓库地址和 PAT（令牌只粘贴到本终端，不要发到任何聊天里）："
-echo "  export RELAY_REPO=https://github.com/he-dev-ai/ai-workspace.git"
-echo "  export RELAY_TOKEN=<你的 PAT>"
-if [ -z "${RELAY_REPO:-}" ] || [ -z "${RELAY_TOKEN:-}" ]; then
-  echo "检测到 RELAY_REPO / RELAY_TOKEN 尚未设置。"
-  echo "设置好后重新运行本脚本，或手动执行下面的启动命令。"
+echo "== 检查令牌文件 =="
+if [ -z "${RELAY_TOKEN:-}" ] && [ ! -s .relay_token ]; then
+  echo "未找到令牌。请先在本目录创建 .relay_token（只粘贴 PAT 本身，不要发到任何聊天里）："
+  echo "  printf '%s' '<你的 PAT>' > .relay_token && chmod 600 .relay_token"
+  echo "写好后重新运行本脚本。"
   exit 0
 fi
+[ -f .relay_token ] && chmod 600 .relay_token || true
+
+echo "== 安装自启钩子 =="
+bash install-autostart.sh || true
 
 echo "== 启动 runner =="
-cd ~/modelscope-relay
-nohup python3 runner.py > ~/modelscope-relay/runner.log 2>&1 &
-echo "runner 已后台启动，PID: $!"
-echo "日志文件： ~/modelscope-relay/runner.log"
-echo "查看日志： tail -f ~/modelscope-relay/runner.log"
+bash start.sh
+echo "查看日志: tail -f $(pwd)/runner.log"
